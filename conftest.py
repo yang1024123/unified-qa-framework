@@ -266,7 +266,7 @@ def pytest_runtest_teardown(item, nextitem):
 # ---------------------------------------------------------------------------
 # WebDriver：唯一创建入口
 # ---------------------------------------------------------------------------
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def driver(request, device, project_config):
     """session 级共享浏览器；整轮只启动一次，功能/视觉用例共用登录态。"""
     cfg = resolve_config(request.config)
@@ -307,7 +307,7 @@ def driver(request, device, project_config):
         print(f"[warn] 关闭浏览器失败（忽略）: {exc}", flush=True)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def session_driver(driver):
     """autotest_framework 习惯的 fixture 名，别名到统一 session driver。"""
     return driver

@@ -11,7 +11,7 @@ from common.config import Config
 from page_objects.login_page import LoginPage
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def logged_in_driver(session_driver):
     login_page = LoginPage(session_driver)
     login_page.navigate()

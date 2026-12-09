@@ -230,12 +230,25 @@ class HolterAgingPage(BasePage):
         return self.find(self.TERMINAL_INPUT).get_attribute("value") or ""
 
     def read_first_row_texts(self):
-        """读取第一行各单元格文本；无数据行返回 []。"""
-        rows = self.driver.find_elements(*self.ROWS)
-        if not rows:
-            return []
-        cells = rows[0].find_elements(By.XPATH, ".//td")
-        return [c.text.strip() for c in cells]
+        """读取第一行各单元格文本；无数据行返回 []。
+
+        统一用 JS innerText 读取（两个 Selenium .text 陷阱）：
+        1. ROWS 定位器可能命中 el-table 的 fixed 列副本（innerText 全空）；
+        2. .text 只返回视口内可见文本——21 列宽表横向溢出后，视口外的列
+           （如「是否合格」）.text 恒为空，JS innerText 不受视口限制。
+        """
+        texts = self.driver.execute_script(
+            "var t = document.querySelector('.el-table__body-wrapper tbody tr');"
+            "return t ? Array.from(t.querySelectorAll('td'))"
+            ".map(function(c){ return c.innerText.trim(); }) : [];"
+        )
+        if not texts:
+            rows = self.driver.find_elements(*self.ROWS)
+            if not rows:
+                return []
+            cells = rows[0].find_elements(By.XPATH, ".//td")
+            texts = [c.text.strip() for c in cells]
+        return texts
 
     # ---- 已完成列表专属筛选（操作人员 / 时间范围） ----
     def search_by_operator(self, name):
@@ -305,13 +318,54 @@ class HolterAgingPage(BasePage):
             raise RuntimeError(f"选择检测结果状态 {label!r} 未生效，当前显示：{shown!r}")
 
     def read_result_status_column(self, max_rows=10):
-        """读取各行「检测结果」列（固定 td 索引，见 RESULT_STATUS_CELL_INDEX）。"""
-        rows = self.driver.find_elements(*self.ROWS)[:max_rows]
-        values = []
-        for row in rows:
-            cells = row.find_elements(By.XPATH, ".//td")
-            if len(cells) > self.RESULT_STATUS_CELL_INDEX:
-                values.append(cells[self.RESULT_STATUS_CELL_INDEX].text.strip())
+        """读取各行「检测结果」列（按表头文本动态对齐列索引）。
+
+        勾选框列使 DOM 列索引比视觉列序偏移 1（与标检记录同款坑），
+        写死索引会命中相邻列的 "-"——按表头「检测结果」动态定位。
+        """
+        idx = self.driver.execute_script(
+            "var headers = Array.from("
+            "document.querySelectorAll('.el-table__header th'))"
+            ".map(function(t){ return t.innerText.trim(); });"
+            "return headers.indexOf('是否合格');"
+        )
+        assert idx is not None and idx >= 0, "表头中找不到「是否合格」列"
+
+        def _read():
+            # .text 对视口外列返回空（横向溢出表格）——必须 JS innerText
+            return self.driver.execute_script(
+                "var idx = arguments[0], max = arguments[1];"
+                "return Array.from("
+                "document.querySelectorAll('.el-table__body-wrapper tbody tr'))"
+                ".slice(0, max).map(function(row){"
+                "  var cells = row.querySelectorAll('td');"
+                "  return cells.length > idx ? cells[idx].innerText.trim() : '?'; });",
+                idx, max_rows,
+            )
+
+        # 空态兜底：click_reset 后偶发查询空返回（行波服务 29999 波动，
+        # tbody 只剩 el-table__empty-text 占位行、td.text 全空）——先点
+        # 一次「查询」重拉数据再轮询；仍空则如实返回空列表（上层按
+        # 服务波动自适应处理）
+        deadline = time.time() + 20
+        retried = False
+        values = _read()
+        while time.time() < deadline and not any(values):
+            if not retried:
+                try:
+                    btn = self.driver.execute_script(
+                        "var btn = Array.from(document.querySelectorAll('button'))"
+                        ".find(function(b){"
+                        "  return b.getBoundingClientRect().width > 0 &&"
+                        "    b.textContent.replace(/\\s/g, '') === '查询'; });"
+                        "if (btn) { btn.click(); return true; } return false;"
+                    )
+                    retried = True
+                    print(f"[debug] 空态兜底：点查询重拉（btn={btn}）", flush=True)
+                except Exception:  # noqa: BLE001
+                    retried = True
+            time.sleep(1)
+            values = _read()
         return values
 
     # ------------------------------------------------------------------
