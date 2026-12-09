@@ -1,0 +1,13 @@
+version: 2
+snapshot:
+  # 只渲染 430 这一个宽度，与脚本里的 iPhone 14 Pro 设备模拟(430x932, DPR3)对齐，
+  # 避免 Percy 默认 [375, 1280] 中的 1280 把登录后页面渲染成桌面宽屏。
+  widths:
+    - 430
+  # 全局隐藏 vConsole 调试浮层，减少比对噪音（与脚本里的 percy_css 等效，可二选一）
+  percyCSS: |
+    #__vconsole, .vc-switch, .vconsole, .vc-mask, .vc-panel { display: none !important; }
+
+discovery:
+  allowed-hostnames:
+  - img95.699pic.com

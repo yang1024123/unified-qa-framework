@@ -1,0 +1,26 @@
+[project]
+name = "unified-qa-framework"
+version = "1.0.0"
+description = "整合 percy-selenium-demo 与 autotest_framework 的统一 pytest 自动化测试框架（可选 Percy 视觉快照）"
+requires-python = ">=3.10"
+readme = "README.md"
+dependencies = [
+    "selenium>=4.20,<5",
+    "pytest>=8,<10",
+    "pytest-rerunfailures>=12",
+    "percy-selenium>=2.0",
+    "python-dotenv>=1.0",
+    "PyYAML>=6.0",
+    "allure-pytest>=2.13",
+    "requests>=2.31",
+    "PyMySQL>=1.1",
+    "cryptography>=41",
+    "xlsxwriter>=3.1",
+]
+
+# 注意：pytest 配置只放在 pytest.ini 一份。pyproject.toml 里若再写
+# [tool.pytest.ini_options]，pytest 每次都会打印 "ignoring pytest config in pyproject.toml"。
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"

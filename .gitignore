@@ -1,0 +1,36 @@
+# 敏感配置
+.env
+*.env.local
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# 运行产物
+reports/*
+!reports/.gitkeep
+allure-results/
+allure-report/
+logs/
+.percy-debug/
+.appium-bootstrap.log
+.scrcpy.log
+.pytest_cache/
+
+# 测试产物（Excel 报表等动态生成）
+uploads/*.xlsx
+uploads/*.tmp
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# 浏览器驱动（体积大，按 Chrome 版本本地/节点自备，不入库）
+drivers/

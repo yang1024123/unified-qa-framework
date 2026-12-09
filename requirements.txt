@@ -1,0 +1,21 @@
+# 统一自动化测试框架依赖
+# 官方源可用（本机 pip 全局配的是清华源，拉部分包会报 from versions: none）：
+#   python -m pip install -r requirements.txt -i https://pypi.org/simple
+
+selenium>=4.20,<5
+pytest>=8,<10
+pytest-rerunfailures>=12
+
+# 可选视觉快照：只有 --percy on 时才真正 import；off/local 模式不加载
+percy-selenium>=2.0
+
+# 配置 / 页面对象 / 报告
+python-dotenv>=1.0
+PyYAML>=6.0
+allure-pytest>=2.13
+
+# 功能用例里的接口 / 数据库 / 加密登录 / Excel 报表依赖（autotest_framework 迁移过来）
+requests>=2.31
+PyMySQL>=1.1
+cryptography>=41
+xlsxwriter>=3.1
