@@ -276,20 +276,28 @@ def driver(request, device, project_config):
     else:
         window = (Settings.DESKTOP_WIDTH, Settings.DESKTOP_HEIGHT)
     print(f"[unified-qa] 启动浏览器 device={device} window={window}", flush=True)
+    # 窗口策略：功能轮（api/db/ui）最大化——功能页列多，固定 1440x900 会
+    # 横向滚动导致部分列（写入次数等）读不到；visual 轮保持固定宽度
+    # （与 Percy 云端渲染 widths 对齐，full_window 项目的例外在前面已处理）。
+    # --start-maximized 对 headed/headless=new 一致生效，保证两种模式
+    # 布局相同、执行结果一致。
+    session_items = getattr(request.session, "items", []) or []
+    has_visual = any(it.get_closest_marker("visual") for it in session_items)
+    want_max = device == "desktop" and not has_visual
+    print(f"[unified-qa] 窗口策略: maximize={want_max} "
+          f"(visual 本轮={'有' if has_visual else '无'})", flush=True)
     drv = create_driver(
         browser=cfg["browser"], headless=cfg["headless"],
         mobile=(device == "mobile"), window_size=window,
-        timeout=Settings.CHROME_TIMEOUT,
+        timeout=Settings.CHROME_TIMEOUT, maximize=want_max,
     )
-    # desktop 模式默认最大化：功能页（标检记录等）列多，固定 1440x900 会
-    # 横向滚动导致部分列（写入次数等）读不到；最大化保证全部列可见
-    if device == "desktop":
+    if want_max and not cfg["headless"]:
+        # headed 下再显式最大化一次（--start-maximized 的双保险）
         try:
             drv.maximize_window()
             print("[unified-qa] 浏览器窗口已最大化", flush=True)
         except Exception as exc:  # noqa: BLE001
-            print(f"[warn] 窗口最大化失败（忽略，使用 {window}）: {exc}",
-                  flush=True)
+            print(f"[warn] 窗口最大化失败（忽略）: {exc}", flush=True)
     request.config._unified_qa_driver = drv
     yield drv
     try:

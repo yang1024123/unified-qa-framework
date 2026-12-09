@@ -137,6 +137,7 @@ def build_options(
     headless: bool = True,
     mobile: bool = False,
     window_size: tuple[int, int] | None = None,
+    maximize: bool = False,
 ) -> Options:
     options = Options()
     options.page_load_strategy = "eager"
@@ -173,8 +174,13 @@ def build_options(
             },
         )
     else:
-        w, h = window_size or DESKTOP_WINDOW
-        options.add_argument(f"--window-size={w},{h}")
+        if maximize:
+            # 功能用例窗口最大化（headed/headless=new 均生效，保证两端
+            # 布局一致）；visual 轮保持固定宽度对齐 Percy 云端渲染
+            options.add_argument("--start-maximized")
+        else:
+            w, h = window_size or DESKTOP_WINDOW
+            options.add_argument(f"--window-size={w},{h}")
     return options
 
 
@@ -184,12 +190,14 @@ def create_driver(
     mobile: bool = False,
     window_size: tuple[int, int] | None = None,
     timeout: int = 60,
+    maximize: bool = False,
 ):
     """全项目唯一的 WebDriver 创建入口。"""
     if browser != "chrome":
         raise ValueError(f"暂只支持 chrome，收到 {browser!r}（firefox 支持可在此扩展）")
 
-    options = build_options(headless=headless, mobile=mobile, window_size=window_size)
+    options = build_options(headless=headless, mobile=mobile,
+                            window_size=window_size, maximize=maximize)
     binary = find_chrome_binary()
     driver_path = resolve_driver(chrome_major_version(binary))
     if driver_path:
