@@ -89,7 +89,9 @@ class RoleManagePage(BasePage):
     )
     PAGE_SIZES_SELECT = (
         By.XPATH,
-        _SCOPE_PAGE + "//div[contains(@class,'el-pagination__sizes')]//div[contains(@class,'el-select')]",
+        # 注意：sizes 容器是 <span>（自定义分页组件），不能写死 //div，
+        # 用 //* 兼容标签变化；内部 .el-select 是 div。
+        _SCOPE_PAGE + "//*[contains(@class,'el-pagination__sizes')]//div[contains(@class,'el-select')]",
     )
 
     # ------------------------------------------------------------------
@@ -140,7 +142,12 @@ class RoleManagePage(BasePage):
         signature = []
         for row in self.driver.find_elements(*self.ROWS):
             cells = row.find_elements(*self.ROW_CELLS)
-            signature.append("|".join(c.text.strip() for c in cells))
+            texts = self.driver.execute_script(
+                "return Array.from(arguments[0]).map("
+                "function(c){ return (c.innerText || '').trim(); });",
+                cells,
+            )
+            signature.append("|".join(texts))
         return tuple(signature)
 
     def wait_empty(self, timeout=15):
@@ -199,16 +206,27 @@ class RoleManagePage(BasePage):
     # 数据读取
     # ------------------------------------------------------------------
     def get_headers(self):
-        """返回表头文本列表。"""
-        return [h.text.strip() for h in self.driver.find_elements(*self.HEADERS) if h.text.strip()]
+        """返回表头文本列表（JS innerText，避免 Selenium .text 间歇返回空串）。"""
+        els = self.driver.find_elements(*self.HEADERS)
+        return [
+            t for t in self.driver.execute_script(
+                "return Array.from(arguments[0]).map("
+                "function(e){ return (e.innerText || '').trim(); });",
+                els,
+            ) if t
+        ]
 
     def get_rows(self):
-        """返回表格数据（按表头映射为 dict 列表）。"""
+        """返回表格数据（按表头映射为 dict 列表；单元格走 JS innerText，理由同 get_headers）。"""
         headers = self.get_headers()
         result = []
         for row in self.driver.find_elements(*self.ROWS):
             cells = row.find_elements(*self.ROW_CELLS)
-            texts = [c.text.strip() for c in cells]
+            texts = self.driver.execute_script(
+                "return Array.from(arguments[0]).map("
+                "function(c){ return (c.innerText || '').trim(); });",
+                cells,
+            )
             item = {}
             for idx, text in enumerate(texts):
                 key = headers[idx] if idx < len(headers) else f"col{idx}"
@@ -240,8 +258,14 @@ class RoleManagePage(BasePage):
         idx = self._column_index("角色名称") or 2
         for row in self.driver.find_elements(*self.ROWS):
             cells = row.find_elements(*self.ROW_CELLS)
-            if idx <= len(cells) and cells[idx - 1].text.strip() == role_name:
-                return row
+            if idx <= len(cells):
+                # 行内文本必须走 JS innerText（.text 间歇返回空串，见 get_total 注释）
+                text = self.driver.execute_script(
+                    "return (arguments[0].innerText || '').trim();",
+                    cells[idx - 1],
+                )
+                if text == role_name:
+                    return row
         return None
 
     def _locate_role(self, role_name):
@@ -282,9 +306,17 @@ class RoleManagePage(BasePage):
             return False
 
     def get_total(self):
-        """解析分页中的「共 N 条」，返回整数；解析失败返回 None。"""
+        """解析分页中的「共 N 条」，返回整数；解析失败返回 None。
+
+        必须走 JS innerText：该 span 元素可见、有尺寸、innerText/textContent
+        均正常，但部分 chromedriver 下 Selenium .text 的 rendered-text 算法
+        返回空串（与 el-table 固定列同类问题），用 .text 会稳定拿到 None。
+        """
         try:
-            text = self.get_text(self.TOTAL_TEXT)
+            el = self.find(self.TOTAL_TEXT)
+            text = self.driver.execute_script(
+                "return arguments[0].innerText;", el
+            ) or ""
         except Exception:
             return None
         digits = "".join(ch for ch in text if ch.isdigit())
@@ -308,19 +340,27 @@ class RoleManagePage(BasePage):
             numbers = self.driver.find_elements(
                 By.XPATH, _SCOPE_PAGE + "//li[contains(@class,'number')]"
             )
-            texts = [n.text.strip() for n in numbers if n.text.strip().isdigit()]
+            texts = [
+                t for t in self.driver.execute_script(
+                    "return Array.from(arguments[0]).map("
+                    "function(n){ return (n.innerText || '').trim(); });",
+                    numbers,
+                ) if t.isdigit()
+            ]
             return max(int(t) for t in texts) if texts else 0
         except Exception:
             return 0
 
     def get_active_page(self):
-        """返回当前激活页码文本；解析失败返回 None。"""
+        """返回当前激活页码文本；解析失败返回 None（JS innerText，理由同 get_total）。"""
         try:
             el = self.driver.find_element(
                 By.XPATH,
                 _SCOPE_PAGE + "//li[contains(@class,'number') and contains(@class,'is-active')]",
             )
-            return el.text.strip()
+            return self.driver.execute_script(
+                "return (arguments[0].innerText || '').trim();", el
+            )
         except Exception:
             return None
 

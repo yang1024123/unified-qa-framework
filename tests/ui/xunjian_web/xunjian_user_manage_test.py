@@ -214,9 +214,14 @@ def test_delete_user(user_page):
     allure.attach(username, name="待删除账号", attachment_type=allure.attachment_type.TEXT)
 
     user_page.search_by_username(username)
-    matched = user_page.get_rows_by_username(username)
+    matched = user_page.wait_rows_by_username(username, timeout=8)
+    if not matched:
+        import json as _json
+        diag = user_page.dump_search_diagnostics(username)
+        print(f"[diag] delete_user 未命中现场：{_json.dumps(diag, ensure_ascii=False)}", flush=True)
+        allure.attach(_json.dumps(diag, ensure_ascii=False), name="删除前未命中诊断", attachment_type=allure.attachment_type.TEXT)
     assert matched, f"新增用户 {username} 未出现在列表，无法执行删除"
     allure.attach(str(matched[0]), name="删除前行数据", attachment_type=allure.attachment_type.TEXT)
 
     assert user_page.delete_user(username), f"删除失败或账号已不存在：{username}"
-    assert not user_page.get_rows_by_username(username), f"删除后仍能查到用户 {username}"
+    assert user_page.wait_username_gone(username), f"删除后仍能查到用户 {username}"

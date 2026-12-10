@@ -13,6 +13,8 @@
 - 分页：current（当前页，从 1 开始）、size（每页条数，默认 20）
 """
 
+import time
+
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
@@ -68,13 +70,24 @@ class UserManagePage(BasePage):
         已在目标页时不重新加载页面（避免 SPA 重载导致侧边栏收缩、需重复展开菜单），
         只通过「重置」清空上一次用例留下的筛选条件；不在目标页时才导航进入。
         统一走 BasePage.ensure_on_page 实现。
+
+        注意：重置必须同时回到第 1 页——前端带条件查询不会把 current 重置为 1，
+        上一条分页用例把列表留在第 2 页后，按用户名搜索会带着 current=2 查询，
+        唯一匹配落在空页上，表现为「新增用户查不到」（test_delete_user 间歇失败根因）。
         """
         self.ensure_on_page(
             f"{Config.XUNJIAN_WEB_BASE_URL}{self.PATH}",
             marker=self.PATH,
             ready=self.wait_table_loaded,
-            reset=self.click_reset,
+            reset=self._reset_filters_and_page,
         )
+
+    def _reset_filters_and_page(self):
+        """清空筛选条件，并把页码恢复到第 1 页。"""
+        self.click_reset()
+        active = self.get_active_page()
+        if active not in (None, "", "1"):
+            self.go_to_page(1)
 
     def wait_table_loaded(self, timeout=15):
         """等待表格渲染完成（有数据行或显示暂无数据）。"""
@@ -308,7 +321,16 @@ class UserManagePage(BasePage):
             return d.execute_script(js, keyword)
 
         WebDriverWait(self.driver, timeout).until(_click)
-        self._wait_list_refresh()
+
+        # 等 message-box 真正关闭，再静置超过前端节流窗口：
+        # 确认弹窗刚点完「确定」就点「查询」，点击会落在节流窗口内被静默丢弃，
+        # 表现为列表不重新请求、后续读到的都是旧数据（test_delete_user 间歇失败根因）。
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if not self.is_dialog_open():
+                break
+            time.sleep(0.2)
+        time.sleep(0.8)
 
     def get_form_errors(self):
         """返回弹窗内表单校验错误文本列表。"""
@@ -331,6 +353,61 @@ class UserManagePage(BasePage):
         """返回「用户名」列精确等于指定账号的行（过滤模糊查询带来的其他记录）。"""
         return [r for r in self.get_rows() if r.get("用户名") == username]
 
+    def wait_rows_by_username(self, username, timeout=8):
+        """等查询结果落地：轮询直到「用户名」精确匹配行出现，超时返回最后状态。
+
+        用户列表查询不一定置 v-loading，_wait_list_refresh 可能立即返回，
+        读行前必须按数据本身等待；结果本就该为空时兜底超时放行。
+        若等待过半仍未命中，重发一次查询自愈（查询被节流丢弃时列表不会
+        重新请求，仅靠轮询永远读到旧数据）。
+        """
+        deadline = time.time() + timeout
+        matched = []
+        reclicked = False
+        while True:
+            matched = self.get_rows_by_username(username)
+            if matched or time.time() > deadline:
+                return matched
+            if not reclicked and time.time() > deadline - timeout / 2:
+                self.click_search()
+                reclicked = True
+            time.sleep(0.4)
+
+    def wait_username_gone(self, username, timeout=8):
+        """轮询等待该账号从查询结果中消失（删除后复核用），返回是否已消失。"""
+        deadline = time.time() + timeout
+        while True:
+            if not self.get_rows_by_username(username):
+                return True
+            if time.time() > deadline:
+                return False
+            time.sleep(0.4)
+
+    def dump_search_diagnostics(self, username):
+        """搜索未命中时的失败现场取证（临时诊断方法）。
+
+        关键判别是 total_after_search：
+        - 等于 reset 后的全量 total → 查询请求根本没发出去（点击被丢弃）；
+        - 等于 0 → 查询已生效但服务端没返回该用户（创建未落库/后端延迟）；
+        - 大于 0 但无精确匹配 → 查询参数或数据错位。
+        """
+        info = {}
+        info["input_value"] = self.driver.execute_script(
+            "var i = document.querySelector(\"input[placeholder='请输入用户名']\");"
+            "return i ? i.value : null;"
+        )
+        info["active_page"] = self.get_active_page()
+        info["total_after_search"] = self.get_total()
+        info["row_count_after_search"] = self.get_row_count()
+        info["search_first_rows"] = [r.get("用户名") for r in self.get_rows()[:3]]
+
+        self.click_reset()
+        time.sleep(1.5)
+        info["total_after_reset"] = self.get_total()
+        info["reset_first_rows"] = [r.get("用户名") for r in self.get_rows()[:3]]
+        info["reset_scan_hit"] = bool(self.get_rows_by_username(username))
+        return info
+
     def delete_user(self, username):
         """按用户名删除用户（含确认框），并校验确实删除成功。
 
@@ -343,7 +420,7 @@ class UserManagePage(BasePage):
         :return: True 表示该账号已被删除；False 表示未找到该账号
         """
         self.search_by_username(username)
-        matches = self.get_rows_by_username(username)
+        matches = self.wait_rows_by_username(username)
         if not matches:
             return False
         if len(matches) > 1:
@@ -375,9 +452,9 @@ class UserManagePage(BasePage):
         WebDriverWait(self.driver, 10).until(lambda d: d.execute_script(js))
         self._wait_list_refresh()
 
-        # 复核：重新查询，确认该账号已不存在
+        # 复核：重新查询，等结果落地后确认该账号已不存在
         self.search_by_username(username)
-        return not self.get_rows_by_username(username)
+        return self.wait_username_gone(username)
 
     def click_search(self):
         """点击查询，并等待列表刷新。"""
@@ -488,16 +565,32 @@ class UserManagePage(BasePage):
     # 数据读取
     # ------------------------------------------------------------------
     def get_headers(self):
-        """返回表头文本列表。"""
-        return [h.text.strip() for h in self.driver.find_elements(*self.HEADERS) if h.text.strip()]
+        """返回表头文本列表（JS innerText）。
+
+        必须走 JS：Selenium .text 的 rendered-text 算法在部分 chromedriver
+        上会间歇返回空串，表头一旦读空被过滤，列映射整体错位，
+        「用户名」键缺失导致精确匹配全部失败（test_delete_user 间歇失败根因）。
+        """
+        els = self.driver.find_elements(*self.HEADERS)
+        return [
+            t for t in self.driver.execute_script(
+                "return Array.from(arguments[0]).map("
+                "function(e){ return (e.innerText || '').trim(); });",
+                els,
+            ) if t
+        ]
 
     def get_rows(self):
-        """返回表格数据（按表头映射为 dict 列表）。"""
+        """返回表格数据（按表头映射为 dict 列表；单元格走 JS innerText，理由同 get_headers）。"""
         headers = self.get_headers()
         result = []
         for row in self.driver.find_elements(*self.ROWS):
             cells = row.find_elements(*self.ROW_CELLS)
-            texts = [c.text.strip() for c in cells]
+            texts = self.driver.execute_script(
+                "return Array.from(arguments[0]).map("
+                "function(c){ return (c.innerText || '').trim(); });",
+                cells,
+            )
             item = {}
             for idx, text in enumerate(texts):
                 key = headers[idx] if idx < len(headers) else f"col{idx}"
@@ -513,9 +606,16 @@ class UserManagePage(BasePage):
         return self.get_row_count() == 0
 
     def get_total(self):
-        """解析分页中的「共 N 条」，返回整数；解析失败返回 None。"""
+        """解析分页中的「共 N 条」，返回整数；解析失败返回 None。
+
+        与角色管理页同类：读取必须走 JS innerText，避免 Selenium .text
+        在该 span 上返回空串导致误判 None。
+        """
         try:
-            text = self.get_text(self.TOTAL_TEXT)
+            el = self.find(self.TOTAL_TEXT)
+            text = self.driver.execute_script(
+                "return arguments[0].innerText;", el
+            ) or ""
         except Exception:
             return None
         digits = "".join(ch for ch in text if ch.isdigit())
@@ -535,13 +635,15 @@ class UserManagePage(BasePage):
         self._wait_list_refresh()
 
     def get_active_page(self):
-        """返回当前激活页码文本；解析失败返回 None。"""
+        """返回当前激活页码文本；解析失败返回 None（JS innerText，理由同 get_headers）。"""
         try:
             el = self.driver.find_element(
                 By.XPATH,
                 "//div[contains(@class,'common-main-pagination')]"
                 "//li[contains(@class,'number') and contains(@class,'is-active')]",
             )
-            return el.text.strip()
+            return self.driver.execute_script(
+                "return (arguments[0].innerText || '').trim();", el
+            )
         except Exception:
             return None
